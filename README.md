@@ -256,6 +256,17 @@ npm run phobos          # desde la raíz del repo
 node scripts/phobos.mjs # directo
 ```
 
+### Skill security-audit (Cloudflare)
+
+Menú de herramientas → "Instalar security-audit". Instala per-proyecto en `.agents/skills/security-audit/` vía `npx skills add https://github.com/cloudflare/security-audit-skill --skill security-audit` (OpenCode y Claude Code escanean esa ruta). Reiniciá el IDE después de instalar. Volver a entrar a la opción permite actualizar o desinstalar.
+
+- **Triggers en lenguaje natural**: "security audit this codebase", "find security vulnerabilities", "do a security review", "pen-test the code".
+- **Modo guidance**: responde con orientación, no genera archivos. **Modo full audit**: workflow de 6 fases (reconocimiento, caza por cobertura, validación, salida estructurada, verificación independiente, reporte).
+- **Sandbox**: la ejecución del target requiere un sandbox forzado por el SO. Sin sandbox, la skill degrada a `needs_validation` (no es un fallo de Phobos).
+- **Directorio de salida**: por defecto la skill escribe en `~/security-audit-skill/<repo>/run-<N>`. Para usar `vault/security-audit/`, indicalo en el prompt (ej: "security audit this codebase, write output to vault/security-audit/").
+- **Datos sensibles**: los hallazgos contienen información de vulnerabilidades. No los commitees.
+- **.gitignore**: si el vault está versionado, agregá `vault/security-audit/` (manual, Phobos no edita tu `.gitignore`): `echo "vault/security-audit/" >> .gitignore`.
+
 ---
 
 ## El sistema Phobos en detalle

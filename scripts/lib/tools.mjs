@@ -161,6 +161,81 @@ export async function installImpeccable(adapter) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
+// Cloudflare security-audit — skill per-proyecto vía Skills CLI.
+// ═══════════════════════════════════════════════════════════════════
+
+const CF_AUDIT_REPO = 'https://github.com/cloudflare/security-audit-skill';
+const CF_AUDIT_SKILL = 'security-audit';
+const CF_AUDIT_DIR = join('.agents', 'skills', CF_AUDIT_SKILL);
+const CF_AUDIT_OUTPUT = 'vault/security-audit/';
+const CF_AUDIT_CMD = `npx skills add ${CF_AUDIT_REPO} --skill ${CF_AUDIT_SKILL}`;
+
+export async function statusCloudflareAudit() {
+  return (await fileExists(join(CF_AUDIT_DIR, 'SKILL.md'))) ? 'installed' : 'not installed';
+}
+
+export async function installCloudflareAudit(adapter) {
+  console.log('\n' + cyan('▸ ') + bold('Instalar security-audit (Cloudflare, per-proyecto vía Skills CLI)'));
+  console.log(dim('  destino: ' + CF_AUDIT_DIR + '/  (en este proyecto)'));
+  console.log(dim('  fuente:  github.com/cloudflare/security-audit-skill'));
+  console.log('');
+
+  const installed = (await statusCloudflareAudit()) === 'installed';
+  const { index } = await tuiSelect(
+    '¿Qué querés hacer con security-audit?',
+    installed
+      ? ['Actualizar (reinstalar)', 'Desinstalar', 'Cancelar']
+      : ['Sí, instalar', 'Cancelar'],
+    0,
+  );
+  const action = installed ? ['update', 'uninstall', 'cancel'][index] : ['install', 'cancel'][index];
+
+  if (action === 'cancel') {
+    console.log(dim('  ⊘ saltado.\n'));
+    return;
+  }
+  if (action === 'uninstall') return uninstallCloudflareAudit();
+  if (action === 'update') return updateCloudflareAudit(adapter);
+  return runCloudflareAuditInstall(adapter);
+}
+
+export async function updateCloudflareAudit(adapter) {
+  // Reinstalación: el Skills CLI sobrescribe el directorio de la skill.
+  return runCloudflareAuditInstall(adapter);
+}
+
+export async function uninstallCloudflareAudit() {
+  await rmrf(CF_AUDIT_DIR);
+  console.log(green('\n  ✓ security-audit desinstalado (' + CF_AUDIT_DIR + '/ eliminado).\n'));
+}
+
+async function runCloudflareAuditInstall(adapter) {
+  const code = await runChild(
+    'npx',
+    ['skills', 'add', CF_AUDIT_REPO, '--skill', CF_AUDIT_SKILL, '-y'],
+    'Instalar security-audit',
+  );
+  const ok = code === 0 && (await statusCloudflareAudit()) === 'installed';
+  if (!ok) {
+    console.log(red('  ✗ No se pudo instalar security-audit (npx/red/repo no disponible).'));
+    console.log(dim('  Comando manual:  ') + cyan(CF_AUDIT_CMD) + '\n');
+    return;
+  }
+
+  console.log(green('  ✓ security-audit instalado en ') + cyan(CF_AUDIT_DIR));
+  console.log(bold(cyan('  Reiniciá el IDE')) + dim(' para que la skill sea descubierta.'));
+  const dirs = adapter && adapter.skillDirs ? adapter.skillDirs : [];
+  if (!dirs.includes('.agents/skills')) {
+    console.log(yellow('  ⚠ Este IDE no escanea .agents/skills/. Copiá o linkeá ' + CF_AUDIT_DIR + '/ al skillDir del IDE.'));
+  }
+  console.log(yellow('  ⚠ Los hallazgos contienen datos sensibles de vulnerabilidades.'));
+  console.log(dim('  Pedí al agente que escriba la salida en ' + CF_AUDIT_OUTPUT));
+  console.log(dim('  Si el vault está versionado, no lo commitees:'));
+  console.log(dim('    echo "' + CF_AUDIT_OUTPUT + '" >> .gitignore'));
+  console.log(dim('  Requiere sandbox del SO; sin él degrada a needs_validation. Ver README.\n'));
+}
+
+// ═══════════════════════════════════════════════════════════════════
 // CodeGraph — install GLOBAL.
 //
 // Layout nuevo:
@@ -932,6 +1007,11 @@ const TOOLS = [
     id: 'impeccable',
     label: 'Instalar impeccable      ' + dim('— skill de diseño/UI (vocab + anti-patterns)'),
     action: (adapter) => installImpeccable(adapter),
+  },
+  {
+    id: 'cloudflare-security-audit',
+    label: 'Instalar security-audit  ' + dim('— auditoría de seguridad estructurada (Cloudflare)'),
+    action: (adapter) => installCloudflareAudit(adapter),
   },
   {
     id: 'codegraph',
