@@ -117,12 +117,21 @@ const CLAUDE_AGENT_MCP = {
 //   allow          → Edit/Write solo a estos globs (whitelist).
 //   deny           → nunca a estos (aunque no haya allow); deny gana.
 //   bashDenyWrites → además, bloquea escrituras vía Bash a estos globs.
+//   bashTokens     → modo token de Bash (--bash-tokens): rechaza encadenado,
+//                    redirecciones y sustituciones; el primer token debe estar
+//                    en esta lista.
 //
 // phobos no aparece: su permission.edit es deny total (no escribe nada), así
 // que el transform ya le pone Edit/Write en disallowedTools — no necesita hook.
+const READ_ONLY_BASH_TOKENS = [
+  'ls', 'Get-ChildItem', 'cat', 'Get-Content', 'rg', 'grep', 'Select-String',
+  'find', 'git', 'date', 'Get-Date', 'node',
+];
+
 const CLAUDE_AGENT_HOOKS = {
   researcher: {
     allow: ['**/vault/memory/tasks/*/research.md', '**/vault/memory/research-queries/*.md'],
+    bashTokens: READ_ONLY_BASH_TOKENS,
   },
   'planner-hard': {
     allow: ['**/vault/memory/tasks/*/requirements.md'],
@@ -132,6 +141,7 @@ const CLAUDE_AGENT_HOOKS = {
   },
   reviewer: {
     allow: ['**/vault/memory/tasks/*/review.md', '**/vault/memory/review-queries/*.md'],
+    bashTokens: READ_ONLY_BASH_TOKENS,
   },
   tester: {
     allow: [
@@ -612,7 +622,7 @@ export class ClaudeAdapter extends IDEAdapter {
 // declarado (ej: phobos, que no escribe). El command se escribe como escalar
 // YAML plano (empieza con `node `, así que las comillas internas son válidas),
 // igual que los agentes de agent-cargo.
-function buildAgentHooksBlock(agentName) {
+export function buildAgentHooksBlock(agentName) {
   const cfg = CLAUDE_AGENT_HOOKS[agentName];
   if (!cfg) return '';
 
@@ -632,9 +642,12 @@ function buildAgentHooksBlock(agentName) {
     );
   }
 
-  // Confinamiento de escrituras vía Bash (opcional).
-  if (cfg.bashDenyWrites && cfg.bashDenyWrites.length) {
-    const bashFlags = cfg.bashDenyWrites.map((g) => `--bash-deny-writes "${g}"`);
+  // Confinamiento de Bash (opcional): escrituras por path y/o modo token.
+  const bashFlags = (cfg.bashDenyWrites || []).map((g) => `--bash-deny-writes "${g}"`);
+  if (cfg.bashTokens && cfg.bashTokens.length) {
+    bashFlags.push(`--bash-tokens "${cfg.bashTokens.join(',')}"`);
+  }
+  if (bashFlags.length) {
     lines.push(
       '    - matcher: "Bash"',
       '      hooks:',
