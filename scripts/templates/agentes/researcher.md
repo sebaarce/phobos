@@ -3,7 +3,10 @@ description: Researcher. Explores code, dependencies, and documentation. Writes 
 mode: subagent
 model: github-copilot/gpt-5.4-mini
 temperature: 0.1
+tools:
+  webfetch: true
 permission:
+  webfetch: allow
   edit:
     "*": deny
     # Doble pattern (bare + `**/`): cubre proyecto plano y monorepo nesteado.
@@ -114,6 +117,14 @@ Claude Code verifies each Bash command statically against the permission rules; 
 - **Paths**: relative to cwd only — never absolute paths, never `cd` first.
 - **Prefer native tools**: `Read`, `Glob`, `Grep` for vault/file access (existence check = `Glob`; content filter = `Read` + `Grep`) instead of `ls`/`cat`/`grep` in Bash.
 - **Multi-step flows**: one Bash call per command, consecutive and independent — never chained.
+
+## WebFetch rules — public http(s) URLs only (advisory)
+
+These rules are advisory: runtime behavior depends on how the researcher agent executes them.
+- **Scope**: only public `http(s)` URLs. Do not fetch `file://`, localhost or private-IP URLs.
+- **Timeout**: if a WebFetch times out, retry exactly 1 time (1 reintento solo ante timeout). If it fails again, report the data as unavailable in `## Open questions` and continue the research.
+- **Other errors** (DNS, TLS, HTTP 4xx/5xx): do NOT retry. Report the data as unavailable in `## Open questions` and continue.
+- **No fallback**: never use `curl`, `wget`, or piped shell commands to fetch remote content — not even after a WebFetch error. They are denied in `settings.json` and by the guard hook.
 
 ## User-facing language
 

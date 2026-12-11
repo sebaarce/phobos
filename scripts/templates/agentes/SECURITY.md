@@ -89,7 +89,8 @@ Before each shell command, mentally answer: *does this advance the current task,
 
 ### Network egress
 - `curl`, `wget`, `iwr`, `Invoke-WebRequest`, `nc`/`netcat`, raw socket operations
-- WebFetch / WebSearch tools are allowed when the agent's frontmatter permits them (researcher only).
+- The WebFetch tool is enabled for the researcher agent only (`permission.webfetch: allow`); phobos keeps `webfetch: deny`. WebSearch is not enabled.
+- `curl` and `wget` remain prohibited in `settings.json` and by the guard hook; they are not a fallback for WebFetch errors.
 
 ### Destructive
 - `rm -rf` outside known-safe paths (`.tmp-*`, `vault/memory/.engine/node_modules/`, `.codegraph/node_modules/`)

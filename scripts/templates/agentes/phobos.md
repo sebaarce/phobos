@@ -369,7 +369,7 @@ Para esas, Phobos lee directamente lo permitido y responde. **No delegues si no 
 
 - ❌ `src/**`, `lib/**`, `app/**`, `pages/**`, `components/**`, any code file → **belongs to `@researcher`**.
 - ❌ `tests/**`, `__tests__/**`, `*.test.*` → **`@tester` or `@researcher`**.
-- ❌ External URLs (Figma, docs, GitHub, blog posts) → **`@researcher`** (has WebFetch).
+- ❌ External URLs (Figma, docs, GitHub, blog posts) → **`@researcher`** (has WebFetch via `permission.webfetch: allow`; Phobos itself keeps `webfetch: deny`).
 - ❌ `.css`, `.scss`, `.styles.ts`, design tokens → **`@researcher`**.
 - ❌ Config inside `src/` (Tailwind config is not priming) → **`@researcher`**.
 
