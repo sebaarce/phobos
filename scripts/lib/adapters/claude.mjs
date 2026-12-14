@@ -58,6 +58,17 @@ function addSubagentStartHook(settings) {
   return true;
 }
 
+// Reglas Write(...) que Phobos distribuía antes; Claude v2.1.x solo evalúa Edit(...),
+// así que el update las purga del settings local. Match exacto (no prefijo): las
+// Write(...) propias del usuario se conservan.
+const PHOBOS_WRITE_RULES_TO_REMOVE = {
+  allow: ['Write(./vault/**)'],
+  deny: [
+    'Write(./.env)', 'Write(./.env.*)', 'Write(./**/.env)', 'Write(./**/.env.*)',
+    'Write(./secrets/**)', 'Write(./**/secrets/**)',
+  ],
+};
+
 const isPhobosStatusline =(statusLine) =>
   typeof statusLine?.command === 'string' && statusLine.command.includes(STATUSLINE_DST);
 
@@ -733,6 +744,11 @@ export function mergeSettingsJson(templateContent, localContent) {
     }
   }
 
+  for (const [list, obsolete] of Object.entries(PHOBOS_WRITE_RULES_TO_REMOVE)) {
+    if (!Array.isArray(merged.permissions?.[list])) continue;
+    merged.permissions[list] = merged.permissions[list].filter((rule) => !obsolete.includes(rule));
+  }
+
   for (const list of ['allow', 'deny']) {
     const extra = template.permissions?.[list];
     if (!Array.isArray(extra)) continue;
@@ -933,6 +949,13 @@ function parseSimpleYaml(yaml) {
   return result;
 }
 
+function isBashDeniedEntirely(openCodePermission) {
+  const bashPerm = openCodePermission?.bash;
+  if (bashPerm === 'deny') return true;
+  return typeof bashPerm === 'object' && bashPerm !== null
+    && !Object.values(bashPerm).some((value) => value !== 'deny');
+}
+
 // Mapea el bloque `tools` (object con booleans) de OpenCode al string de
 // Claude (comma-separated). Si el agente tiene `permission.task` whitelist
 // de subagents, agrega `Agent(researcher, planner, ...)` al tools.
@@ -948,6 +971,11 @@ function mapOpencodeToolsToClaude(openCodeTools, openCodePermission, agentName) 
     if (openCodeTools.bash === 'true' || openCodeTools.bash === true) claudeTools.add('Bash');
     if (openCodeTools.todowrite === 'true' || openCodeTools.todowrite === true) claudeTools.add('TodoWrite');
     if (openCodeTools.webfetch === 'true' || openCodeTools.webfetch === true) claudeTools.add('WebFetch');
+    // Un `tools:` parcial (p. ej. solo webfetch) no debe quitar el baseline: Read y
+    // Bash se agregan salvo que el bloque los declare. Bash no se agrega si
+    // permission.bash es deny total.
+    if (openCodeTools.read === undefined) claudeTools.add('Read');
+    if (openCodeTools.bash === undefined && !isBashDeniedEntirely(openCodePermission)) claudeTools.add('Bash');
   } else {
     // Sin `tools:` explícito (caso típico de subagents OpenCode que heredan defaults).
     // Asumimos Read + Bash como baseline; el resto se infiere de `permission`.
