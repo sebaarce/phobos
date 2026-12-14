@@ -1,0 +1,14 @@
+{
+  "atlassian": {
+    "read": [
+      "getAccessibleAtlassianResources",
+      "getJiraIssue",
+      "searchJiraIssuesUsingJql",
+      "searchConfluence",
+      "getConfluenceContent",
+      "discover",
+      "executeRead"
+    ],
+    "write": ["executeWrite", "executeDestructive"]
+  }
+}

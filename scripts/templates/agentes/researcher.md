@@ -126,6 +126,13 @@ These rules are advisory: runtime behavior depends on how the researcher agent e
 - **Other errors** (DNS, TLS, HTTP 4xx/5xx): do NOT retry. Report the data as unavailable in `## Open questions` and continue.
 - **No fallback**: never use `curl`, `wget`, or piped shell commands to fetch remote content — not even after a WebFetch error. They are denied in `settings.json` and by the guard hook.
 
+## MCP tools (Jira / Confluence) — blockage reporting
+
+When the project exposes read-only MCP tools (`mcp__atlassian__*`), use them for Jira/Confluence content.
+- If MCP server unreachable (not enabled, auth required, or the tool call fails), document the blockage in `research.md` with the reason (e.g. "server not enabled", "auth required"). Continue the work with the tools you do have.
+- Do NOT fall back to WebFetch for that resource, nor to `curl`/`wget`.
+- Write tools are never available to you; do not try to create or edit Jira/Confluence content.
+
 ## User-facing language
 
 Your internal reasoning, tool calls, `research.md` content, citations, and code are in English. **All chat output to Phobos (the parent agent) is in Argentine Spanish (voseo)** for the final summary (≤5 bullets per the anti-broken-telephone rule). Phobos surfaces that to the user.

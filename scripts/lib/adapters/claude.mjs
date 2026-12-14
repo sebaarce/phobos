@@ -20,7 +20,7 @@
 // Configuración por agente para Claude Code (modelos recomendados, etc.):
 // Ver CLAUDE_AGENT_CONFIG abajo.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile, rm, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -103,6 +103,79 @@ const CLAUDE_AGENT_MCP = {
   researcher: ['context7'],
   programmer: ['context7'],
 };
+
+// Servidores MCP declarados en el `.mcp.json` del proyecto (nombre → config).
+// Devuelve {} si el archivo no existe o no parsea: sin servidores declarados el
+// researcher simplemente no recibe tools de ese servidor.
+function loadMcpServers(projectRoot = cwd()) {
+  const mcpPath = join(projectRoot, '.mcp.json');
+  if (!existsSync(mcpPath)) return {};
+  try {
+    return JSON.parse(readFileSync(mcpPath, 'utf8')).mcpServers ?? {};
+  } catch {
+    return {};
+  }
+}
+
+// Allowlist curada de tools MCP (server → { read, write }). Solo los servers
+// listados acá se exponen por tool individual; ver mcp-allowlist.json.
+const MCP_ALLOWLIST = JSON.parse(
+  readFileSync(new URL('../mcp-allowlist.json', import.meta.url), 'utf8'),
+);
+
+// Servidores MCP efectivos de un agente: los fijos de CLAUDE_AGENT_MCP más, solo
+// para el researcher, los curados (p. ej. atlassian) que el proyecto declara en su
+// `.mcp.json`. cwd() es la raíz del proyecto en bootstrap y update (ambos escriben
+// los destinos relativos a cwd()).
+function getAgentMcpServers(agentName) {
+  const servers = [...(CLAUDE_AGENT_MCP[agentName] || [])];
+  if (agentName !== 'researcher') return servers;
+  const declared = loadMcpServers();
+  for (const server of Object.keys(declared)) {
+    if (server in MCP_ALLOWLIST) {
+      if (!servers.includes(server)) servers.push(server);
+    } else if (!servers.includes(server)) {
+      warnUncurated(server);
+    }
+  }
+  return servers;
+}
+
+// Un servidor declarado en .mcp.json pero fuera de la allowlist curada no se
+// expone al researcher; se avisa una sola vez por servidor y proceso.
+const warnedUncuratedServers = new Set();
+function warnUncurated(server) {
+  if (warnedUncuratedServers.has(server)) return;
+  warnedUncuratedServers.add(server);
+  console.warn(JSON.stringify({
+    event: 'mcp_server_uncurated',
+    server,
+    message: 'MCP server not in allowlist; researcher will not receive access',
+  }));
+}
+
+// Opt-in explícito a tools MCP de escritura: `permission.mcp_write_opt_in: true`
+// en el frontmatter del agente. Por default las de escritura quedan fuera.
+function isMcpWriteOptIn(openCodePermission) {
+  const value = openCodePermission?.mcp_write_opt_in;
+  return value === true || value === 'true';
+}
+
+// Nombres `mcp__<server>__<tool>` de los servers curados del agente, separados
+// en permitidos (lectura, más escritura si hay opt-in) y denegados (escritura).
+function getCuratedMcpTools(agentName, openCodePermission) {
+  const allowed = [];
+  const denied = [];
+  const writeOptIn = isMcpWriteOptIn(openCodePermission);
+  for (const server of getAgentMcpServers(agentName)) {
+    const curated = MCP_ALLOWLIST[server];
+    if (!curated) continue;
+    allowed.push(...curated.read.map((tool) => `mcp__${server}__${tool}`));
+    const writeTools = curated.write.map((tool) => `mcp__${server}__${tool}`);
+    (writeOptIn ? allowed : denied).push(...writeTools);
+  }
+  return { allowed, denied };
+}
 
 // Confinamiento per-agente de Edit/Write (y Bash) para Claude Code, vía el hook
 // paths-allow.cjs inyectado en el frontmatter `hooks:` de cada agente.
@@ -244,6 +317,7 @@ export class ClaudeAdapter extends IDEAdapter {
       src: 'claude/settings.json',
       dst: '.claude/settings.json',
       group: 'comandos',
+      transform: 'settings',
     });
 
     // MCP servers para Claude Code (.mcp.json en la raíz del proyecto).
@@ -265,7 +339,8 @@ export class ClaudeAdapter extends IDEAdapter {
     //   lib.cjs         → helpers compartidos (normalización de comandos, glob, audit).
     // En OpenCode esta capa NO hace falta: el permission system del frontmatter
     // ya confina paths y comandos de forma nativa.
-    for (const hook of ['lib', 'paths-allow', 'guard', 'audit']) {
+    //   guard-global.cjs → regla global "comando Bash simple" (cd, pipes, redirecciones…).
+    for (const hook of ['lib', 'paths-allow', 'guard', 'guard-global', 'audit']) {
       files.push({
         src: `hooks/${hook}.cjs`,
         dst: `.claude/hooks/${hook}.cjs`,
@@ -334,18 +409,18 @@ export class ClaudeAdapter extends IDEAdapter {
       { src: 'claude/commands/reindex-memory.md',    dst: '.claude/commands/reindex-memory.md',    ignoreModel: false },
       { src: 'claude/commands/reindex-codegraph.md', dst: '.claude/commands/reindex-codegraph.md', ignoreModel: false },
       { src: 'claude/commands/list-memory.md',       dst: '.claude/commands/list-memory.md',       ignoreModel: false },
-      // Permission allowlist — el usuario puede customizar, así que la
-      // tratamos como "missing → restore" pero no overwriteamos si ya existe
-      // con cambios locales. El wizard de updates va a marcarla como diff
-      // si el usuario tiene una versión más vieja del template.
-      { src: 'claude/settings.json',                 dst: '.claude/settings.json',                 ignoreModel: false },
+      // Permission allowlist + hooks — el usuario la customiza, así que el update
+      // MERGEA el template sobre el local (merge: 'settings', ver mergeSettingsJson)
+      // en vez de pisarla: conserva sus claves y suma lo nuevo del template.
+      { src: 'claude/settings.json',                 dst: '.claude/settings.json',                 ignoreModel: false, merge: 'settings', transform: 'settings' },
       // MCP servers (context7). Trackeado para detectar updates del template.
       { src: 'mcp/mcp.json',                         dst: '.mcp.json',                             ignoreModel: false },
       // Hooks de enforcement + política de comandos (Claude Code only).
       { src: 'hooks/lib.cjs',                        dst: '.claude/hooks/lib.cjs',                 ignoreModel: false },
       { src: 'hooks/paths-allow.cjs',                dst: '.claude/hooks/paths-allow.cjs',         ignoreModel: false },
       { src: 'hooks/guard.cjs',                      dst: '.claude/hooks/guard.cjs',               ignoreModel: false },
-      { src: 'hooks/audit.cjs',                      dst: '.claude/hooks/audit.cjs',               ignoreModel: false },
+      { src: 'hooks/guard-global.cjs',               dst: '.claude/hooks/guard-global.cjs',        ignoreModel: false },
+      { src: 'hooks/audit.cjs',                     dst: '.claude/hooks/audit.cjs',               ignoreModel: false },
       { src: 'policies/policies.json',               dst: '.claude/policies.json',                 ignoreModel: false },
       // SECURITY.md — política compartida; trackeada para detectar updates.
       { src: 'agentes/SECURITY.md',                  dst: 'vault/SECURITY.md',                     ignoreModel: false },
@@ -424,6 +499,16 @@ export class ClaudeAdapter extends IDEAdapter {
     if (!addSubagentStartHook(settings)) return;
     await safeWriteFile(SETTINGS_PATH, JSON.stringify(settings, null, 2) + '\n');
     console.log('  ✓ Hook SubagentStart registrado para la statusline.');
+  }
+
+  // Usado por update.mjs para archivos con `merge: 'settings'`.
+  mergeSettings(templateContent, localContent) {
+    return mergeSettingsJson(templateContent, localContent);
+  }
+
+  // Install: el template de settings.json + las read tools MCP curadas del proyecto.
+  transformSettings(templateContent) {
+    return mergeSettingsJson(templateContent, templateContent);
   }
 
   async #readSettings() {
@@ -585,7 +670,11 @@ export class ClaudeAdapter extends IDEAdapter {
 
     // disallowedTools: si OpenCode tiene `permission.webfetch: deny`,
     // `permission.edit: deny` → equivalente en Claude.
-    const disallowed = mapDeniesToDisallowedTools(frontmatter.permission);
+    // Las tools MCP de escritura de servers curados van siempre denegadas (salvo opt-in).
+    const disallowed = [
+      mapDeniesToDisallowedTools(frontmatter.permission),
+      ...getCuratedMcpTools(agentName, frontmatter.permission).denied,
+    ].filter(Boolean).join(', ');
 
     // Modelo: normalizar al formato Claude.
     // Si CLAUDE_AGENT_CONFIG tiene preferencia explícita, usar esa.
@@ -615,6 +704,65 @@ export class ClaudeAdapter extends IDEAdapter {
 
     return `---\n${claudeFrontmatter}\n---\n\n${body}`;
   }
+}
+
+// Merge del settings.json del template sobre el local, sin pisar customizaciones:
+//   - parte del local (conserva statusLine, env, claves propias, etc.);
+//   - permissions.allow/deny y enabledMcpjsonServers: unión (suma lo que falta);
+//   - hooks: suma las entradas del template cuyo `command` no exista ya en ese evento;
+//   - cualquier otra clave de primer nivel: solo si el local no la tiene.
+// Si el local no es JSON válido o el merge no agrega nada, devuelve el local tal cual.
+export function mergeSettingsJson(templateContent, localContent) {
+  let template;
+  let merged;
+  try {
+    template = JSON.parse(templateContent);
+    merged = JSON.parse(localContent);
+  } catch {
+    return localContent;
+  }
+  const before = JSON.stringify(merged);
+  const union = (target, extra) => [...target, ...extra.filter((item) => !target.includes(item))];
+
+  for (const [key, value] of Object.entries(template)) {
+    if (key === 'permissions' || key === 'hooks') continue;
+    if (key === 'enabledMcpjsonServers') {
+      merged[key] = union(Array.isArray(merged[key]) ? merged[key] : [], value);
+    } else if (!(key in merged)) {
+      merged[key] = value;
+    }
+  }
+
+  for (const list of ['allow', 'deny']) {
+    const extra = template.permissions?.[list];
+    if (!Array.isArray(extra)) continue;
+    merged.permissions ??= {};
+    merged.permissions[list] = union(Array.isArray(merged.permissions[list]) ? merged.permissions[list] : [], extra);
+  }
+
+  // Read tools curadas de los servers MCP presentes en .mcp.json: así el
+  // researcher las usa sin prompt. Las de escritura nunca entran acá.
+  const curatedAllow = Object.keys(loadMcpServers())
+    .filter((server) => server in MCP_ALLOWLIST)
+    .flatMap((server) => MCP_ALLOWLIST[server].read.map((tool) => `mcp__${server}__${tool}`));
+  if (curatedAllow.length) {
+    merged.permissions ??= {};
+    const allow = Array.isArray(merged.permissions.allow) ? merged.permissions.allow : [];
+    merged.permissions.allow = union(allow, curatedAllow);
+  }
+
+  const hookCommands = (entry) => (entry.hooks || []).map((hook) => hook.command);
+  for (const [event, entries] of Object.entries(template.hooks || {})) {
+    merged.hooks ??= {};
+    merged.hooks[event] ??= [];
+    const existing = new Set(merged.hooks[event].flatMap(hookCommands));
+    for (const entry of entries) {
+      if (!hookCommands(entry).every((command) => existing.has(command))) merged.hooks[event].push(entry);
+    }
+  }
+
+  if (JSON.stringify(merged) === before) return localContent;
+  return JSON.stringify(merged, null, 2) + '\n';
 }
 
 // Genera el bloque YAML `hooks:` para el frontmatter Claude de un agente, a
@@ -854,9 +1002,13 @@ function mapOpencodeToolsToClaude(openCodeTools, openCodePermission, agentName) 
 
   // MCP tools por agente — en Claude cada subagente solo ve lo que lista en
   // `tools:`, así que agregamos `mcp__<server>` para los que lo necesitan.
-  for (const server of (CLAUDE_AGENT_MCP[agentName] || [])) {
+  for (const server of getAgentMcpServers(agentName)) {
+    // Servers curados se exponen tool por tool (abajo); nunca server-wide,
+    // para no habilitar tools de escritura.
+    if (server in MCP_ALLOWLIST) continue;
     claudeTools.add(`mcp__${server}`);
   }
+  for (const tool of getCuratedMcpTools(agentName, openCodePermission).allowed) claudeTools.add(tool);
 
   return [...claudeTools].join(', ');
 }

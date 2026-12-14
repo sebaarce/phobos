@@ -68,12 +68,14 @@
     ]
   },
   "$comment_hooks": "Capa de enforcement portada de agent-cargo (Claude Code only). guard.cjs aplica la política global de comandos (policies.json). audit.cjs deja un rastro JSONL y, en SubagentStop, detecta reports cortados (sentinel FIN-PHOBOS-REPORT). El confinamiento per-agente de Edit/Write vive en el frontmatter `hooks:` de cada agente (paths-allow.cjs), no acá.",
+  "$comment_bash": "guard-global.cjs (PreToolUse, matcher Bash) corre para TODOS los agentes, incluido el hilo principal de Phobos, y deniega comandos Bash no simples (cd, encadenado, pipes, redirecciones, $VAR, $(...), backticks, heredoc) con un motivo orientador. Opt-out: agregá \"env\": { \"PHOBOS_ALLOW_COMPLEX_BASH\": \"1\" } a este settings.json; `phobos update` lo preserva.",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/audit.cjs\" --event SessionStart" } ] }
     ],
     "PreToolUse": [
-      { "matcher": "*", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.cjs\"" } ] }
+      { "matcher": "*", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard.cjs\"" } ] },
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-global.cjs\"" } ] }
     ],
     "PostToolUse": [
       { "matcher": "Edit|Write|Bash", "hooks": [ { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/audit.cjs\" --event PostToolUse" } ] }

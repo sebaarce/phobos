@@ -145,8 +145,8 @@ export async function scanForUpdates(adapter, { force = false } = {}) {
     // Leer template y aplicar transform si corresponde (ej: Claude target lee
     // de templates de OpenCode y los transforma).
     const tmplRaw = await readFile(templatePath, 'utf-8');
-    const tmpl = await applyTransform(tmplRaw, f, adapter);
     const local = await readFile(localPath, 'utf-8');
+    const tmpl = await applyTransform(tmplRaw, f, adapter, local);
 
     const tmplCmp = f.ignoreModel ? normalizeIgnoringModel(tmpl) : tmpl;
     const localCmp = f.ignoreModel ? normalizeIgnoringModel(local) : local;
@@ -163,7 +163,12 @@ export async function scanForUpdates(adapter, { force = false } = {}) {
 
 // Aplica el transform del adapter si el archivo lo declara.
 // Devuelve el contenido transformado (o el original si no hay transform).
-async function applyTransform(content, file, adapter) {
+// Si el archivo declara `merge: 'settings'` y hay contenido local, el adapter
+// mergea el template sobre el local (conserva customizaciones del usuario).
+async function applyTransform(content, file, adapter, localContent = null) {
+  if (file.merge === 'settings' && localContent !== null && typeof adapter?.mergeSettings === 'function') {
+    return adapter.mergeSettings(content, localContent);
+  }
   if (!file.transform || !adapter) return content;
   const fnName = `transform${file.transform.charAt(0).toUpperCase()}${file.transform.slice(1)}`;
   if (typeof adapter[fnName] !== 'function') return content;
@@ -173,7 +178,8 @@ async function applyTransform(content, file, adapter) {
 
 export async function applyUpdate(file, { preserveLocalModel = true, adapter = null } = {}) {
   const tmpl = await readFile(file.templatePath, 'utf-8');
-  let content = await applyTransform(tmpl, file, adapter);
+  const localExisting = file.merge ? await readFile(file.localPath, 'utf-8').catch(() => null) : null;
+  let content = await applyTransform(tmpl, file, adapter, localExisting);
 
   if (file.ignoreModel && preserveLocalModel) {
     const local = await readFile(file.localPath, 'utf-8');
